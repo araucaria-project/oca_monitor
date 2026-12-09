@@ -2,9 +2,10 @@ import asyncio
 import datetime
 import logging
 import os.path
-from typing import Any, Optional
+from typing import Any, Optional, List
 import json
 import mloca
+import numpy as np
 
 from serverish.base import create_task
 from serverish.base.iterators import AsyncDictItemsIter
@@ -62,6 +63,7 @@ class TelescopeOfp(QWidget):
         super().__init__()
         self.initUI()
         logger.info(f"TelescopeOfp {self.tel} init setup done")
+        self.last_dt: Optional[List] = None
 
     def initUI(self):
 
@@ -152,6 +154,7 @@ class TelescopeOfp(QWidget):
         """
 
         file_content = await a_read_file(path=os.path.join(self.dir, self.JSON_FILE_NAME), raise_err=False)
+
         if file_content:
             try:
                 content = json.loads(file_content)
@@ -161,6 +164,15 @@ class TelescopeOfp(QWidget):
         else:
             content = None
 
+        if content is not None and 'dt' in content.keys():
+            if content['dt'] != self.last_dt:
+                im_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
+                await self.image_display(object_to_display=im_on_init)
+                self.last_dt = content['dt']
+            else:
+                return
+        else:
+            return
         txt = ""
         if content:
             try:
@@ -203,11 +215,18 @@ class TelescopeOfp(QWidget):
                 arr_max = content["max"]
                 mean = content["mean"]
                 median = content["median"]
+            except (ValueError, LookupError, TypeError):
+                arr_min = np.nan
+                arr_max = np.nan
+                mean = np.nan
+                median = np.nan
+
+            try:
+
                 alt_tel = content["alt_tel"]
                 focus = content["focus"]
                 temp_ws = content["temp_ws"]
                 hum_ws = content["hum_ws"]
-
                 foc_calc = (self.FOCUS_COEF[self.tel]['temp'] * temp_ws) + \
                            (self.FOCUS_COEF[self.tel]['hum'] * hum_ws) + self.FOCUS_COEF[self.tel]['intercept']
 
@@ -256,7 +275,7 @@ class TelescopeOfp(QWidget):
             return QPixmap(image_path)
 
     async def image_display(self, object_to_display: Optional[QPixmap]) -> None:
-        await self.info_display()
+        # await self.info_display()
         height = self.fits_pic.height()
         if object_to_display:
             self.fits_pic.setPixmap(
@@ -276,23 +295,28 @@ class TelescopeOfp(QWidget):
         self.curve_pix.setPixmap(scaled)
         # self.curve_pix.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
 
+    async def reload_image(self) -> None:
+        while True:
+            await self.info_display()
+            await asyncio.sleep(1)
 
     @asyncSlot()
     async def async_init(self) -> None:
         await self.focus_model.load_model()
-        im_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
-        await self.image_display(object_to_display=im_on_init)
+        # im_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
+        # await self.image_display(object_to_display=im_on_init)
         lc_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.LC_FILE_NAME))
         await self.lc_display(object_to_display=lc_on_init)
 
         await create_task(self.repaint_info_e(), "repaint_info_e")
 
-        display = ImageDisplay(
-            name='telescope', images_dir=self.dir, image_display_clb=self.image_display,
-            image_instance_clb=self.image_instance, images_prefix=self.PNG_FILE_NAME,
-            image_cascade_sec=0, image_pause_sec=0, refresh_list_sec=0.2, mode='update_files_show_once',
-        )
-        await display.display_init()
+        # display = ImageDisplay(
+        #     name='telescope', images_dir=self.dir, image_display_clb=self.image_display,
+        #     image_instance_clb=self.image_instance, images_prefix=self.PNG_FILE_NAME,
+        #     image_cascade_sec=0, image_pause_sec=0, refresh_list_sec=0.2, mode='update_files_show_once',
+        # )
+        await create_task(self.reload_image(), "reload_image")
+
 
         lc = ImageDisplay(
             name='light curve', images_dir=self.dir, image_display_clb=self.lc_display,
