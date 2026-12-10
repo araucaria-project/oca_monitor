@@ -19,7 +19,7 @@ from PyQt6.QtGui import QPixmap
 from oca_monitor.image_display import ImageDisplay
 from oca_monitor.utils import a_read_file
 from oca_monitor.utils.tools import run_in_thread_executor
-from serverish.base import dt_from_array
+
 
 logger = logging.getLogger(__name__.rsplit('.')[-1])
 
@@ -64,6 +64,7 @@ class TelescopeOfp(QWidget):
         self.initUI()
         logger.info(f"TelescopeOfp {self.tel} init setup done")
         self.last_dt: Optional[List] = None
+        self.last_date_obs: Optional[datetime.datetime] = None
 
     def initUI(self):
 
@@ -155,11 +156,19 @@ class TelescopeOfp(QWidget):
         else:
             content = None
 
-        if content is not None and 'dt' in content.keys():
-            if self.last_dt is None or dt_from_array(content['dt']) > dt_from_array(self.last_dt):
-                im_on_init = await self.image_instance_async(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
-                self.image_display(object_to_display=im_on_init)
-                self.last_dt = content['dt']
+        if content is not None and 'dt' in content.keys() and 'date_obs' in content.keys():
+            try:
+                date_obs = datetime.datetime.fromisoformat(content["date_obs"])
+            except (TypeError, ValueError):
+                return
+            if self.last_date_obs is None or date_obs >= self.last_date_obs:
+                if content['dt'] != self.last_dt:
+                    im_on_init = await self.image_instance_async(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
+                    self.image_display(object_to_display=im_on_init)
+                    self.last_dt = content['dt']
+                    self.last_date_obs = date_obs
+                else:
+                    return
             else:
                 return
         else:
