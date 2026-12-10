@@ -18,6 +18,7 @@ from qasync import asyncSlot
 from PyQt6.QtGui import QPixmap
 from oca_monitor.image_display import ImageDisplay
 from oca_monitor.utils import a_read_file
+from oca_monitor.utils.tools import run_in_thread_executor
 
 
 logger = logging.getLogger(__name__.rsplit('.')[-1])
@@ -42,7 +43,6 @@ class TelescopeOfp(QWidget):
         'wg25': {'temp': -10.890872, 'hum': -0.364425, 'intercept': 25474.446194},
     }
 
-    # You can use just def __init__(self, **kwargs) if you don't want to bother with the arguments
     def __init__(self,
                  main_window, # always passed
                  tel: str,
@@ -67,18 +67,16 @@ class TelescopeOfp(QWidget):
 
     def initUI(self):
 
-        self.prev_sun_alt = None # mgorski tutaj - musze wiedziec czy jest wschod czy zachod
+        self.prev_sun_alt = None
         self.alarm_weather_kontrolka = 0
         self.layout = QVBoxLayout(self)
-        # self.ephem = QLabel("init")
-        # self.ephem.setStyleSheet("background-color : silver; color: black")
-        # self.ephem.setFont(QtGui.QFont('Arial', 22))
         self.tel_e = QLineEdit(self.tel)
         self.tel_e.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         font = QtGui.QFont()
         font.setBold(True)
         self.tel_e.setFont(font)
         self.tel_e.setStyleSheet(f"background-color: black; color: white")
+
         try:
             color = self.main_window.nats_cfg["config"]["telescopes"][self.tel]["observatory"]["style"]["color"]
         except (LookupError, TypeError):
@@ -86,25 +84,18 @@ class TelescopeOfp(QWidget):
 
         self.fits_pic = QLabel()
         self.fits_pic.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-
         self.curve_pix = QLabel()
         self.curve_pix.setFixedHeight(self.LC_HEIGHT)
-
         self.info_e = QTextEdit("")
         self.info_e.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
         self.info_e.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.info_e.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.info_e.setFixedHeight(self.INFO_HEIGHT)
         self.info_e.setStyleSheet(f"background-color: {color}; color: white")
-        # self.set_pix_maps()
-
         self.layout.addWidget(self.fits_pic, 1)
         self.layout.addWidget(self.info_e)
         self.layout.addWidget(self.curve_pix)
-
-
         QtCore.QTimer.singleShot(0, self.async_init)
-        # logger.info(f"TelescopeOfp {self.tel} UI setup done")
 
     async def repaint_info_e(self) -> None:
         while True:
@@ -166,8 +157,8 @@ class TelescopeOfp(QWidget):
 
         if content is not None and 'dt' in content.keys():
             if content['dt'] != self.last_dt:
-                im_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
-                await self.image_display(object_to_display=im_on_init)
+                im_on_init = await self.image_instance_async(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
+                self.image_display(object_to_display=im_on_init)
                 self.last_dt = content['dt']
             else:
                 return
@@ -230,8 +221,6 @@ class TelescopeOfp(QWidget):
                 foc_calc = (self.FOCUS_COEF[self.tel]['temp'] * temp_ws) + \
                            (self.FOCUS_COEF[self.tel]['hum'] * hum_ws) + self.FOCUS_COEF[self.tel]['intercept']
 
-                # foc_calc = await self.focus_model.predict(temp=temp_ws, hum=hum_ws)
-
                 if isinstance(foc_calc, float):
                     _foc = f"{foc_calc - focus:.0f}"
                 else:
@@ -267,15 +256,14 @@ class TelescopeOfp(QWidget):
         self.info_e_txt = txt
 
     @staticmethod
-    async def image_instance(image_path: str) -> Any:
+    def image_instance(image_path: str) -> Any:
         image_instance = QPixmap(image_path)
         if image_instance.isNull():
             return None
         else:
-            return QPixmap(image_path)
+            return image_instance
 
-    async def image_display(self, object_to_display: Optional[QPixmap]) -> None:
-        # await self.info_display()
+    def image_display(self, object_to_display: Optional[QPixmap]) -> None:
         height = self.fits_pic.height()
         if object_to_display:
             self.fits_pic.setPixmap(
@@ -287,13 +275,18 @@ class TelescopeOfp(QWidget):
             ))
             self.fits_pic.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
 
+    @staticmethod
+    async def image_instance_async(image_path: str) -> Any:
+        return await run_in_thread_executor(
+            image_path, func=TelescopeOfp.image_instance
+        )
+
     async def lc_display(self, object_to_display: QPixmap) -> None:
 
         scaled = object_to_display.scaledToWidth(
             self.curve_pix.width(), QtCore.Qt.TransformationMode.SmoothTransformation)
         self.curve_pix.setFixedHeight(scaled.height())
         self.curve_pix.setPixmap(scaled)
-        # self.curve_pix.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
 
     async def reload_image(self) -> None:
         while True:
@@ -303,24 +296,16 @@ class TelescopeOfp(QWidget):
     @asyncSlot()
     async def async_init(self) -> None:
         await self.focus_model.load_model()
-        # im_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
-        # await self.image_display(object_to_display=im_on_init)
-        lc_on_init = await self.image_instance(image_path=os.path.join(self.dir, self.LC_FILE_NAME))
-        await self.lc_display(object_to_display=lc_on_init)
-
+        lc_on_init = await self.image_instance_async(image_path=os.path.join(self.dir, self.LC_FILE_NAME))
+        if lc_on_init is not None:
+            await self.lc_display(object_to_display=lc_on_init)
         await create_task(self.repaint_info_e(), "repaint_info_e")
-
-        # display = ImageDisplay(
-        #     name='telescope', images_dir=self.dir, image_display_clb=self.image_display,
-        #     image_instance_clb=self.image_instance, images_prefix=self.PNG_FILE_NAME,
-        #     image_cascade_sec=0, image_pause_sec=0, refresh_list_sec=0.2, mode='update_files_show_once',
-        # )
         await create_task(self.reload_image(), "reload_image")
 
 
         lc = ImageDisplay(
             name='light curve', images_dir=self.dir, image_display_clb=self.lc_display,
-            image_instance_clb=self.image_instance, images_prefix=self.LC_FILE_NAME,
+            image_instance_clb=self.image_instance_async, images_prefix=self.LC_FILE_NAME,
             image_cascade_sec=0, image_pause_sec=0, refresh_list_sec=0.2, mode='update_files_show_once',
         )
         await lc.display_init()
