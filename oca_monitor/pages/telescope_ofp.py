@@ -19,7 +19,7 @@ from PyQt6.QtGui import QPixmap
 from oca_monitor.image_display import ImageDisplay
 from oca_monitor.utils import a_read_file
 from oca_monitor.utils.tools import run_in_thread_executor
-
+from serverish.base import dt_from_array
 
 logger = logging.getLogger(__name__.rsplit('.')[-1])
 
@@ -156,7 +156,7 @@ class TelescopeOfp(QWidget):
             content = None
 
         if content is not None and 'dt' in content.keys():
-            if content['dt'] != self.last_dt:
+            if self.last_dt is None or dt_from_array(content['dt']) > dt_from_array(self.last_dt):
                 im_on_init = await self.image_instance_async(image_path=os.path.join(self.dir, self.PNG_FILE_NAME))
                 self.image_display(object_to_display=im_on_init)
                 self.last_dt = content['dt']
