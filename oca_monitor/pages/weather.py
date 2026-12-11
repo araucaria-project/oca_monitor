@@ -1599,7 +1599,7 @@ class _QualityPanel(_PerTelescopeScatterPanel):
     """Star-presence quality ratio, sourced from ``pipeline.zdf``.
 
     Field path mirrors halina master:
-    ``zdf.stars_presence.ratio_no_bkg["1"]`` × 100.
+    ``zdf.stars_presence.stars_ok_ratio`` × 100 (fallback ``ratio_no_bkg["1"]`` for older messages).
     """
 
     needs_zdf = True
@@ -1611,8 +1611,12 @@ class _QualityPanel(_PerTelescopeScatterPanel):
 
     def on_zdf(self, tel, hour, content) -> None:
         try:
-            ratio = float(content['stars_presence']['ratio_no_bkg']['1'])
-        except (KeyError, TypeError, ValueError):
+            sp = content['stars_presence']
+            if sp.get('stars_ok_ratio') is not None:
+                ratio = float(sp['stars_ok_ratio'])
+            else:
+                ratio = float(sp['ratio_no_bkg']['1'])
+        except (LookupError, TypeError, ValueError, AttributeError):
             return
         self._append(tel, hour, ratio * 100.0)
 

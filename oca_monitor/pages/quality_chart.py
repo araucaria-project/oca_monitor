@@ -232,8 +232,12 @@ class QualityChartWidget(QWidget):
                     continue
                 header = content.get('header')
                 try:
-                    ratio = float(content['stars_presence']['ratio_no_bkg']['1'])
-                except (LookupError, TypeError, ValueError):
+                    sp = content['stars_presence']
+                    if sp.get('stars_ok_ratio') is not None:
+                        ratio = float(sp['stars_ok_ratio'])
+                    else:
+                        ratio = float(sp['ratio_no_bkg']['1'])
+                except (LookupError, TypeError, ValueError, AttributeError):
                     continue
                 if not _math.isfinite(ratio):
                     continue
