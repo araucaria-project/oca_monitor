@@ -19,6 +19,7 @@ from serverish.base.task_manager import create_task
 from serverish.messenger import get_reader
 
 from oca_monitor.image_display import ImageDisplay
+from oca_monitor.widgets import chart_kit as ck
 
 logger = logging.getLogger(__name__.rsplit('.')[-1])
 
@@ -29,8 +30,8 @@ CAMERA_PARAMS = (611.18, 623.42, 0.031, 6.21458, -3.7e-05)
 STATE_COLORS = {'clear': '#4caf50', 'veil': '#ffc107', 'thin': '#ffc107', 'cloudy': '#ff7043', 'overcast': '#e53935',
                 'twilight': '#90caf9'}     # twilight: Sun above -18 deg, clouds not measured (blue as TOI's UT)
 MARKS_GRID = 4      # the marks of allsky_overwatch are on every 4th pixel of the frame
-# telescope dots (colours as TOI / OCM Telescopes); wg25 since 2026-11-14
-TEL_COLORS = {'wk06': '#14AD4E', 'zb08': '#0082E8', 'jk15': '#67F4F5', 'wg25': '#FF8C00'}
+# telescope dots; wg25 since 2026-11-14. Colours from the observatory config (style.color, ck.telescope_color)
+TELESCOPES = ['wk06', 'zb08', 'jk15', 'wg25']
 VEIL_RING_ALT = 30.0    # deg; a veil is drawn as a dashed yellow circle here (the edge of the sky allsky_overwatch analyses)
 
 
@@ -50,7 +51,7 @@ class AllskyAnimationMplWidget(QWidget):
         # telescope positions read here too (2026-11-14): main_window.telescopes_az / _alt were set only by the
         # telescopes page, so screens without it (monitor3) had no dots; tel -> {'azimuth': deg, 'altitude': deg},
         # None = unknown (no message yet, or a pms "gaps" tombstone)
-        self.telescopes = list(telescopes or TEL_COLORS)
+        self.telescopes = list(telescopes or TELESCOPES)
         self.tel_pos = {t: {'azimuth': None, 'altitude': None} for t in self.telescopes}
         self.camera = CAMERA_PARAMS
         self.clouds = {}            # (file size, mtime) -> allsky_overwatch message of that frame (last few)
@@ -215,7 +216,7 @@ class AllskyAnimationMplWidget(QWidget):
                 if pos['altitude'] is None or pos['azimuth'] is None:
                     continue
                 x, y = self.sky_xy(pos['altitude'], pos['azimuth'])
-                color = TEL_COLORS.get(t, '#ffffff')
+                color = ck.telescope_color(self.main_window, t)
                 ax.plot(x, y, "o", color=color)
                 ax.text(10, 30 + 40 * i, t, color=color, fontsize=12)
             except Exception as e:
