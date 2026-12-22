@@ -31,8 +31,18 @@ def _now_utc() -> datetime.datetime:
 
 
 def _current_night_start_utc() -> datetime.datetime:
-    """Most recent OCM local-noon (16:00 UTC), as a tz-aware UTC datetime."""
+    """Start of the night shown: the most recent OCM sunset minus a margin (as in ``weather.py``).
+
+    Must match the reset at sunset: until tonight's sunset the chart keeps last night, so a restart in the
+    afternoon has to replay it too. Falls back to the last local noon (16:00 UTC) without the ephemeris.
+    """
     now = _now_utc()
+    try:
+        sunset = next_sun_alt_event(now, 0.0, 'setting')
+    except Exception:
+        sunset = None
+    if sunset is not None:
+        return sunset - datetime.timedelta(days=1, minutes=5)
     local_noon = now.replace(hour=_OCM_LOCAL_NOON_UTC_HOUR,
                              minute=0, second=0, microsecond=0)
     if local_noon > now:
