@@ -1422,6 +1422,25 @@ class _PerTelescopeScatterPanel(_Panel):
                 self._lines[tel].set_data([], [])
 
 
+# Opacity of the green / yellow / red quality zones behind the FWHM and zero point charts.
+ZONE_OK_ALPHA = 0.05
+ZONE_WARN_ALPHA = 0.08
+ZONE_DANGER_ALPHA = 0.10
+
+
+def _off_scale_marks(ax, color: str, *, top: bool):
+    """Triangles on the top / bottom edge of the chart for points beyond the scale; ``set_data(hours, [y] * n)``
+    with y in axes fraction (``OFF_SCALE_TOP`` / ``OFF_SCALE_BOTTOM``), so they stay on the edge when it rescales."""
+    line, = ax.plot([], [], '^' if top else 'v', color=color, markersize=6, alpha=0.95,
+                    markeredgecolor='#ffffff', markeredgewidth=0.6, zorder=9,
+                    transform=ax.get_xaxis_transform())
+    return line
+
+
+OFF_SCALE_TOP = 0.96
+OFF_SCALE_BOTTOM = 0.04
+
+
 class _FwhmPanel(_PerTelescopeScatterPanel):
     """FWHM in arc-seconds, sourced from ``tic.status.<tel>.fits.pipeline.faststat``.
 
@@ -1443,7 +1462,10 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     needs_faststat = True
     title = 'FWHM  [arcsec]'
     y_min = 0.4   # sub-arcsec is exceptional; tighten the floor so 1–3" reads clearly
-    y_max = 3.0   # frames above 3" are exceptional — don't waste vertical space
+    y_max = 3.0   # default top; grows with the data of the night (see _rescale)
+    Y_MAX_LIMIT = 6.0   # the scale never grows past this; frames above are marked on the top edge
+    WARN_ABOVE = 2.0    # green zone below, yellow above
+    DANGER_ABOVE = 2.5  # red zone above
     marker = 'o'
     line_style = ''  # markers only — frames arrive irregularly
 
@@ -1461,12 +1483,18 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         self._latest: Dict[str, Tuple[float, float]] = {}
         self._rr_idx: int = 0
         self._smooth_lines: Dict[str, Any] = {}
+        self._off_scale: Dict[str, Any] = {}
 
     title_side = 'right'   # title pinned where there's daytime gap, no data
 
     def init_axes(self, ax) -> None:
         super().init_axes(ax)
-        ax.set_yticks(np.arange(0.5, self.y_max - 1e-9, 0.5))
+        ax.axhspan(0.0, self.WARN_ABOVE,
+                   color=ck.COLOR_OK, alpha=ZONE_OK_ALPHA, linewidth=0, zorder=0)
+        ax.axhspan(self.WARN_ABOVE, self.DANGER_ABOVE,
+                   color=ck.COLOR_WARN, alpha=ZONE_WARN_ALPHA, linewidth=0, zorder=0)
+        ax.axhspan(self.DANGER_ABOVE, 100.0,
+                   color=ck.COLOR_DANGER, alpha=ZONE_DANGER_ALPHA, linewidth=0, zorder=0)
         for tel in self.telescopes:
             color = ck.telescope_color(self.main_window, tel)
             if tel in self._lines:
@@ -1475,6 +1503,8 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
             self._smooth_lines[tel], = ax.plot(
                 [], [], '-', color=color, linewidth=1.4, alpha=0.95,
                 zorder=7)
+            self._off_scale[tel] = _off_scale_marks(ax, color, top=True)
+        self._rescale()
         self._overlay = self._value_overlay(ax)
         QtCore.QTimer.singleShot(int(self.OVERLAY_ROTATE_SEC * 1000),
                                  self._do_rotate)
@@ -1483,6 +1513,9 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         super().restamp_telescope_colors()
         for tel, line in self._smooth_lines.items():
             line.set_color(ck.telescope_color(self.main_window, tel))
+        for tel, line in self._off_scale.items():
+            line.set_color(ck.telescope_color(self.main_window, tel))
+            line.set_markeredgecolor('#ffffff')     # set_color changes the edge too
         # Re-apply the blended colour to the overlay in case nats_cfg
         # arrived after init.
         self._refresh_overlay()
@@ -1501,6 +1534,23 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         self._append(tel, hour, arcsec)
         self._latest[tel] = (arcsec, time.monotonic())
         self._refresh_smoothed(tel)
+        self._rescale()
+
+    def _rescale(self) -> None:
+        """Top of the scale: ``y_max``, higher when a frame of this night is above it, up to ``Y_MAX_LIMIT``.
+        Frames above the limit get a triangle on the top edge."""
+        if self.ax is None:
+            return
+        highest = max((max(vals) for _h, vals in self._series.values() if vals), default=0.0)
+        top = self.y_max
+        if highest > top:
+            top = min(highest * 1.05, self.Y_MAX_LIMIT)
+        self.ax.set_ylim(self.y_min, top)
+        step = 0.5 if top <= 3.5 else 1.0
+        self.ax.set_yticks(np.arange(step, top - 1e-9, step))
+        for tel, line in self._off_scale.items():
+            hours = [h for h, v in zip(*self._series[tel]) if v > self.Y_MAX_LIMIT]
+            line.set_data(hours, [OFF_SCALE_TOP] * len(hours))
 
     def _refresh_smoothed(self, tel: str) -> None:
         line = self._smooth_lines.get(tel)
@@ -1589,6 +1639,7 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         super().on_session_reset()
         for line in self._smooth_lines.values():
             line.set_data([], [])
+        self._rescale()
         self._latest.clear()
         self._rr_idx = 0
         if self._overlay is not None:
@@ -1650,7 +1701,8 @@ class _PhotZeroPanel(_Panel):
     YELLOW_THRESHOLD = -0.2
     SMOOTH_SIGMA = 5.0
     Y_MAX = 0.05    # fixed scale top
-    Y_MIN = -0.25  # fixed scale bottom — outliers clip rather than rescaling
+    Y_MIN = -0.25  # default bottom; goes down with the data of the night (see _rescale)
+    Y_MIN_LIMIT = -1.0  # the scale never goes below this; points below are marked on the bottom edge
     # Constant colour for the site-wide trend line. Pure white is unused
     # elsewhere in the chart palette, so it visually flags "average across
     # telescopes" without colliding with any telescope or filter colour.
@@ -1684,6 +1736,7 @@ class _PhotZeroPanel(_Panel):
             t: {} for t in self.telescopes
         }
         self._scatters: Dict[str, Any] = {}
+        self._off_scale: Dict[str, Any] = {}
         self._line_smoothed = None
         self._band = None
         self._overlay_avg = None
@@ -1694,20 +1747,17 @@ class _PhotZeroPanel(_Panel):
 
     def init_axes(self, ax) -> None:
         super().init_axes(ax)
-        ax.set_ylim(self.Y_MIN, self.Y_MAX)
-        # Ticks every 0.05 mag from 0 downward (nothing above zero).
-        ax.set_yticks(np.arange(0.0, self.Y_MIN + 1e-9, -0.05))
         # Drop the leading zero ("-.05") — the label is clipped at the edge anyway.
         ax.yaxis.set_major_formatter(
             lambda v, _pos: '0' if abs(v) < 1e-9 else f'{v:.2f}'.replace('0.', '.', 1))
         # Threshold zone bands — drawn behind data so colour shifts read
         # as background quality state.
         ax.axhspan(self.GREEN_THRESHOLD, 1.0,
-                   color=ck.COLOR_OK, alpha=0.10, linewidth=0, zorder=0)
+                   color=ck.COLOR_OK, alpha=ZONE_OK_ALPHA, linewidth=0, zorder=0)
         ax.axhspan(self.YELLOW_THRESHOLD, self.GREEN_THRESHOLD,
-                   color=ck.COLOR_WARN, alpha=0.15, linewidth=0, zorder=0)
+                   color=ck.COLOR_WARN, alpha=ZONE_WARN_ALPHA, linewidth=0, zorder=0)
         ax.axhspan(-100.0, self.YELLOW_THRESHOLD,
-                   color=ck.COLOR_DANGER, alpha=0.20, linewidth=0, zorder=0)
+                   color=ck.COLOR_DANGER, alpha=ZONE_DANGER_ALPHA, linewidth=0, zorder=0)
         # Reference line at ZP = 0 (nominal transparency). Thin, half-alpha
         # green: clearly separates from the faint green zone band behind it
         # without competing with the scatter or the white trend line.
@@ -1718,6 +1768,8 @@ class _PhotZeroPanel(_Panel):
             self._scatters[tel] = ax.scatter([], [], s=7, c=color,
                                              alpha=0.37, edgecolors='none',
                                              linewidths=0, zorder=4, label=tel)
+            self._off_scale[tel] = _off_scale_marks(ax, color, top=False)
+        self._rescale()
         # Combined smoothed trend across all telescopes — the headline
         # signal of the panel ("site-wide photometric quality"). Bright
         # constant white at high alpha and elevated zorder so it reads
@@ -1733,6 +1785,27 @@ class _PhotZeroPanel(_Panel):
             if tel in self._scatters:
                 self._scatters[tel].set_color(
                     ck.telescope_color(self.main_window, tel))
+        for tel, line in self._off_scale.items():
+            line.set_color(ck.telescope_color(self.main_window, tel))
+            line.set_markeredgecolor('#ffffff')     # set_color changes the edge too
+
+    def _rescale(self) -> None:
+        """Bottom of the scale: ``Y_MIN``, lower when a point of this night is below it, down to ``Y_MIN_LIMIT``.
+        Points below the limit get a triangle on the bottom edge."""
+        if self.ax is None:
+            return
+        lowest = min((min(zps) for _h, zps, _f in self._series.values() if zps), default=0.0)
+        bottom = self.Y_MIN
+        if lowest < bottom:
+            bottom = max(lowest * 1.05, self.Y_MIN_LIMIT)
+        self.ax.set_ylim(bottom, self.Y_MAX)
+        # Ticks from 0 downward (nothing above zero), sparser on a longer scale.
+        step = 0.05 if bottom >= -0.3 else 0.1 if bottom >= -0.6 else 0.2
+        self.ax.set_yticks(np.arange(0.0, bottom + 1e-9, -step))
+        for tel, line in self._off_scale.items():
+            hours, zps, _f = self._series[tel]
+            low = [h for h, v in zip(hours, zps) if v < self.Y_MIN_LIMIT]
+            line.set_data(low, [OFF_SCALE_BOTTOM] * len(low))
 
     def _color_for(self, value: float) -> str:
         if value >= self.GREEN_THRESHOLD:
@@ -1774,6 +1847,7 @@ class _PhotZeroPanel(_Panel):
         edge = [ck.PHOT_FILTER_COLORS.get(f, '#888888') for f in fls]
         self._scatters[tel].set_offsets(np.column_stack((hours, zps)))
         self._scatters[tel].set_edgecolors(edge)
+        self._rescale()
         self._refresh_smoothed_and_scale()
 
     def _refresh_smoothed_and_scale(self) -> None:
@@ -1860,6 +1934,7 @@ class _PhotZeroPanel(_Panel):
             self._points[tel] = {}
             if tel in self._scatters:
                 self._scatters[tel].set_offsets(np.zeros((0, 2)))
+        self._rescale()
         if self._line_smoothed is not None:
             self._line_smoothed.set_data([], [])
         self._set_band([], [], [])
