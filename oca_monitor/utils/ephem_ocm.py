@@ -88,11 +88,14 @@ def sun_alt_deg(now_utc: Optional[datetime.datetime] = None) -> float:
 
 # TTL caches (see module docstring). Keys hold (perf_clock_at_compute,
 # event_datetime_or_None). Entries are invalidated either by age or by
-# the event passing ``now``.
+# the event passing ``now``. Sun events also keep the ``now_utc`` they were
+# computed for: callers may ask about another moment (the day shading of the
+# clouds chart), and the next sunset after tomorrow's sunrise is not tonight's.
 _SUN_EVENT_TTL_S = 60.0
 _MOON_EVENT_TTL_S = 60.0
 _MOON_STATE_TTL_S = 5.0
-_sun_event_cache: Dict[Tuple[float, str], Tuple[float, Optional[datetime.datetime]]] = {}
+_sun_event_cache: Dict[Tuple[float, str],
+                       Tuple[float, datetime.datetime, Optional[datetime.datetime]]] = {}
 _moon_event_cache: Dict[str, Tuple[float, Optional[datetime.datetime]]] = {}
 _moon_state_cache: Optional[Tuple[float, dict]] = None
 
@@ -111,12 +114,14 @@ def next_sun_alt_event(now_utc: datetime.datetime, alt_deg: float,
     key = (float(alt_deg), kind)
     cached = _sun_event_cache.get(key)
     if cached is not None:
-        ts, dt = cached
-        if (_time.monotonic() - ts) < _SUN_EVENT_TTL_S and (dt is None or dt > now_utc):
+        ts, asked_utc, dt = cached
+        if ((_time.monotonic() - ts) < _SUN_EVENT_TTL_S
+                and abs((now_utc - asked_utc).total_seconds()) < _SUN_EVENT_TTL_S
+                and (dt is None or dt > now_utc)):
             return dt
     dt = _sun().get_next_event_by_altitude(
         alt_deg, kind, start_time=Time(now_utc))
-    _sun_event_cache[key] = (_time.monotonic(), dt)
+    _sun_event_cache[key] = (_time.monotonic(), now_utc, dt)
     return dt
 
 
