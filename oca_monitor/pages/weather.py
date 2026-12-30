@@ -1448,9 +1448,10 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     averaged, multiplied by ``raw.header.SCALE`` (arcsec/px). Restricted
     to ``IMAGETYP == 'science'`` frames as halina does.
 
-    Live overlay: the last value of each telescope of ``OVERLAY_ORDER``, one
-    under another, all shown the whole time, each in the telescope's colour
-    and always in the same row (empty until its first frame of the night).
+    Live overlay: the last value of each telescope with a frame this night,
+    one under another, all shown the whole time, each in the telescope's
+    colour, ordered by the camera pixel scale from the observatory config,
+    the largest on top (telescopes without one at the bottom).
     A value that arrived more than ``OVERLAY_FRESH_WINDOW_SEC`` before the
     most recent sample on *any* telescope is dimmed, so a stalled telescope
     is not read as current seeing. This compares arrivals, not wall-clock:
@@ -1467,9 +1468,9 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     marker = 'o'
     line_style = ''  # markers only — frames arrive irregularly
 
-    OVERLAY_ORDER = ('wk06', 'zb08', 'jk15')   # live values, top to bottom
-    OVERLAY_Y = (0.72, 0.46, 0.20)
-    OVERLAY_FONTSIZE = 20
+    OVERLAY_Y_CENTER = 0.46            # middle of the stack of live values
+    OVERLAY_ROWS = (0.26, 20)          # row step, font size - up to 3 values
+    OVERLAY_ROWS_DENSE = (0.18, 14)    # the same for 4 and more
     OVERLAY_ALPHA = 0.85               # over the chart; opaque in the value tile
     OVERLAY_STALE_DIM = 0.4            # opacity factor of a stale value
     OVERLAY_FRESH_WINDOW_SEC = 30 * 60.0  # max arrival skew vs newest sample
@@ -1506,11 +1507,8 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
                 zorder=7)
             self._off_scale[tel] = _off_scale_marks(ax, color, top=True)
         self._rescale()
-        for tel, y in zip(self.OVERLAY_ORDER, self.OVERLAY_Y):
-            if tel in self.telescopes:      # one attribute each, so that ``_hide_overlays`` finds them
-                setattr(self, f'_overlay_{tel}', self._value_overlay(
-                    ax, y=y, fontsize=self.OVERLAY_FONTSIZE, tile_fontsize=self.OVERLAY_FONTSIZE,
-                    alpha=self.OVERLAY_ALPHA))
+        for tel in self.telescopes:     # one attribute each, so that ``_hide_overlays`` finds them
+            setattr(self, f'_overlay_{tel}', self._value_overlay(ax, alpha=self.OVERLAY_ALPHA))
 
     def restamp_telescope_colors(self) -> None:
         super().restamp_telescope_colors()
@@ -1519,8 +1517,8 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         for tel, line in self._off_scale.items():
             line.set_color(ck.telescope_color(self.main_window, tel))
             line.set_markeredgecolor('#ffffff')     # set_color changes the edge too
-        # Re-apply the blended colour to the overlay in case nats_cfg
-        # arrived after init.
+        # Re-apply the blended colour and the order of the overlay in case
+        # nats_cfg arrived after init.
         self._refresh_overlay()
 
     def on_faststat(self, tel, hour, raw) -> None:
@@ -1594,15 +1592,26 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
             out_y.extend(sy_smooth.tolist())
         line.set_data(out_x, out_y)
 
+    def _overlay_order(self) -> List[str]:
+        """Telescopes with a value, from the largest camera pixel scale to the smallest; without one - last."""
+        cfg = getattr(self.main_window, 'nats_cfg', None)
+        return sorted((t for t in self.telescopes if t in self._latest),
+                      key=lambda t: -(ck.telescope_pixel_scale(cfg, t) or 0.0))
+
     def _refresh_overlay(self) -> None:
-        newest = max((ts for _, ts in self._latest.values()), default=0.0)
-        for tel in self.OVERLAY_ORDER:
-            overlay = getattr(self, f'_overlay_{tel}', None)
-            if overlay is None:
-                continue
+        if self.ax is None:
+            return
+        for tel in self.telescopes:
             if tel not in self._latest:
-                overlay.set_text('')
-                continue
+                getattr(self, f'_overlay_{tel}').set_text('')
+        newest = max((ts for _, ts in self._latest.values()), default=0.0)
+        order = self._overlay_order()
+        step, fontsize = self.OVERLAY_ROWS if len(order) <= 3 else self.OVERLAY_ROWS_DENSE
+        for row, tel in enumerate(order):
+            overlay = getattr(self, f'_overlay_{tel}')
+            y = self.OVERLAY_Y_CENTER + step * ((len(order) - 1) / 2 - row)
+            overlay.set_y(y if self.tile_ax is None else 0.06 + 0.78 * y)   # tile: as in ``_value_overlay``
+            overlay.set_fontsize(fontsize)
             value, ts = self._latest[tel]
             overlay.set_text(f'{value:.2f} "')
             # 30% blend toward neutral grey so the colour reads identifiably

@@ -26,10 +26,11 @@ The weather/conditions page (`pages/weather.py`) renders a stack of squeezed
 charts. Two of them carry a large in-chart overlay value with non-obvious
 semantics:
 
-**FWHM (`fwhm` chart) — one value per telescope.** The last FWHM of wk06, zb08
-and jk15 (`OVERLAY_ORDER`, top to bottom) is shown all the time, one under
-another, each in its telescope's colour and always in the same row; a row is
-empty until that telescope's first frame of the night. A value is dimmed when
+**FWHM (`fwhm` chart) — one value per telescope.** The last FWHM of
+every telescope with a frame this night is shown all the time, one under
+another, each in its telescope's colour. The order comes from the observatory
+config (`telescopes.<tel>.observatory.components.camera.pixel_scale`): the
+largest pixel scale on top, telescopes without one at the bottom. A value is dimmed when
 it arrived more than 30 minutes (`OVERLAY_FRESH_WINDOW_SEC`) before the most
 recent sample on *any* telescope. The comparison is between telescopes, not
 with the wall clock: when all of them stop at the end of the night, none dims,
