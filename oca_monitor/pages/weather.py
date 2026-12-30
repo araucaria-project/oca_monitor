@@ -1468,9 +1468,9 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     marker = 'o'
     line_style = ''  # markers only — frames arrive irregularly
 
-    OVERLAY_Y_CENTER = 0.46            # middle of the stack of live values
-    OVERLAY_ROWS = (0.26, 20)          # row step, font size - up to 3 values
-    OVERLAY_ROWS_DENSE = (0.18, 14)    # the same for 4 and more
+    OVERLAY_MIDDLE = 0.42              # middle of the stack of live values, axes fraction
+    OVERLAY_STEP = 0.24                # row step, up to 3 values
+    OVERLAY_STEP_DENSE = 0.19          # 4 and more
     OVERLAY_ALPHA = 0.85               # over the chart; opaque in the value tile
     OVERLAY_STALE_DIM = 0.4            # opacity factor of a stale value
     OVERLAY_FRESH_WINDOW_SEC = 30 * 60.0  # max arrival skew vs newest sample
@@ -1606,12 +1606,10 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
                 getattr(self, f'_overlay_{tel}').set_text('')
         newest = max((ts for _, ts in self._latest.values()), default=0.0)
         order = self._overlay_order()
-        step, fontsize = self.OVERLAY_ROWS if len(order) <= 3 else self.OVERLAY_ROWS_DENSE
+        step = self.OVERLAY_STEP if len(order) <= 3 else self.OVERLAY_STEP_DENSE
         for row, tel in enumerate(order):
             overlay = getattr(self, f'_overlay_{tel}')
-            y = self.OVERLAY_Y_CENTER + step * ((len(order) - 1) / 2 - row)
-            overlay.set_y(y if self.tile_ax is None else 0.06 + 0.78 * y)   # tile: as in ``_value_overlay``
-            overlay.set_fontsize(fontsize)
+            overlay.set_y(self.OVERLAY_MIDDLE + step * ((len(order) - 1) / 2 - row))
             value, ts = self._latest[tel]
             overlay.set_text(f'{value:.2f} "')
             # 30% blend toward neutral grey so the colour reads identifiably
