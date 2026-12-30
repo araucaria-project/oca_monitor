@@ -26,17 +26,16 @@ The weather/conditions page (`pages/weather.py`) renders a stack of squeezed
 charts. Two of them carry a large in-chart overlay value with non-obvious
 semantics:
 
-**FWHM (`fwhm` chart) — round-robin overlay.** The overlay does not show
-"the most recent FWHM regardless of telescope". Instead it cycles through
-telescopes every 3 s (`OVERLAY_ROTATE_SEC`), showing each telescope's last
-FWHM in turn, coloured by that telescope. A telescope is included in the
-rotation only while its last sample arrived within 15 minutes
-(`OVERLAY_FRESH_WINDOW_SEC`) of the most recent sample on *any*
-telescope — the gate is inter-telescope arrival skew, not wall-clock,
-so when all telescopes stop together at the end of the night they all
-keep cycling (showing the seeing at end-of-night), while a single
-telescope that stalls or is taken offline mid-night drops out about
-15 minutes later so observers aren't misled by stale seeing.
+**FWHM (`fwhm` chart) — one value per telescope.** The last FWHM of
+every telescope with a frame this night is shown all the time, one under
+another, each in its telescope's colour. The order comes from the observatory
+config (`telescopes.<tel>.observatory.components.camera.pixel_scale`): the
+largest pixel scale on top, telescopes without one at the bottom. A value is dimmed when
+it arrived more than 30 minutes (`OVERLAY_FRESH_WINDOW_SEC`) before the most
+recent sample on *any* telescope. The comparison is between telescopes, not
+with the wall clock: when all of them stop at the end of the night, none dims,
+while a single telescope that stalls mid-night dims, so observers aren't
+misled by stale seeing.
 
 **Photometric Zero (`phot_zero` chart) — site-wide trend overlay.** The
 overlay tracks the *trend line's* tip (the bright white smoothed mean

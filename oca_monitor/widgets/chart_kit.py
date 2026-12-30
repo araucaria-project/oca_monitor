@@ -567,6 +567,17 @@ def telescope_wind_limits(nats_cfg: Any, tel: str) -> Tuple[Optional[float], Opt
     return _wind_speed(wind.get('observation_stop')), _wind_speed(wind.get('pointing'))
 
 
+def telescope_pixel_scale(nats_cfg: Any, tel: str) -> Optional[float]:
+    """Camera pixel scale [arcsec/px] of one telescope from ``tic.config.observatory``; ``None`` when it is missing
+    or invalid (also before the config arrives)."""
+    camera = _sub_dict(nats_cfg, ('config', 'telescopes', tel, 'observatory', 'components', 'camera'))
+    try:
+        scale = float(camera.get('pixel_scale'))
+    except (TypeError, ValueError):
+        return None
+    return scale if 0 < scale < float('inf') else None
+
+
 _WIND_PALETTE = mcolors.LinearSegmentedColormap.from_list(
     'wind_zones', [COLOR_OK, COLOR_WIND_ORANGE, COLOR_DANGER])
 
