@@ -1448,15 +1448,13 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     averaged, multiplied by ``raw.header.SCALE`` (arcsec/px). Restricted
     to ``IMAGETYP == 'science'`` frames as halina does.
 
-    Live overlay is a *round-robin*: every ``OVERLAY_ROTATE_SEC`` it
-    advances to the next telescope whose last sample arrived no more
-    than ``OVERLAY_FRESH_WINDOW_SEC`` after the most recent sample on
-    *any* telescope. The freshness gate uses inter-telescope arrival
-    skew, not wall-clock — so when all telescopes stop together at the
-    end of the night the rotation keeps showing each of them; if a
-    single telescope stalls or is taken offline mid-night, it drops
-    out of rotation ~15 min later so observers aren't misled by stale
-    seeing readings.
+    Live overlay: the last value of each telescope of ``OVERLAY_ORDER``, one
+    under another, all shown the whole time, each in the telescope's colour
+    and always in the same row (empty until its first frame of the night).
+    A value that arrived more than ``OVERLAY_FRESH_WINDOW_SEC`` before the
+    most recent sample on *any* telescope is dimmed, so a stalled telescope
+    is not read as current seeing. This compares arrivals, not wall-clock:
+    when all telescopes stop at the end of the night none of them dims.
     """
 
     needs_faststat = True
@@ -1469,8 +1467,12 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
     marker = 'o'
     line_style = ''  # markers only — frames arrive irregularly
 
-    OVERLAY_ROTATE_SEC = 3.0           # round-robin cadence
-    OVERLAY_FRESH_WINDOW_SEC = 15 * 60.0  # max arrival skew vs newest sample
+    OVERLAY_ORDER = ('wk06', 'zb08', 'jk15')   # live values, top to bottom
+    OVERLAY_Y = (0.72, 0.46, 0.20)
+    OVERLAY_FONTSIZE = 20
+    OVERLAY_ALPHA = 0.85               # over the chart; opaque in the value tile
+    OVERLAY_STALE_DIM = 0.4            # opacity factor of a stale value
+    OVERLAY_FRESH_WINDOW_SEC = 30 * 60.0  # max arrival skew vs newest sample
     SMOOTH_SIGMA = {'default': 5.0, 'zb08': 8.0}
     MAX_SEGMENT_GAP_HOURS = 0.5
     MIN_SEGMENT_POINTS = 3
@@ -1481,7 +1483,6 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         # arrival. Monotonic so the window is unaffected by day rollover
         # or system-clock adjustments.
         self._latest: Dict[str, Tuple[float, float]] = {}
-        self._rr_idx: int = 0
         self._smooth_lines: Dict[str, Any] = {}
         self._off_scale: Dict[str, Any] = {}
 
@@ -1505,9 +1506,11 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
                 zorder=7)
             self._off_scale[tel] = _off_scale_marks(ax, color, top=True)
         self._rescale()
-        self._overlay = self._value_overlay(ax)
-        QtCore.QTimer.singleShot(int(self.OVERLAY_ROTATE_SEC * 1000),
-                                 self._do_rotate)
+        for tel, y in zip(self.OVERLAY_ORDER, self.OVERLAY_Y):
+            if tel in self.telescopes:      # one attribute each, so that ``_hide_overlays`` finds them
+                setattr(self, f'_overlay_{tel}', self._value_overlay(
+                    ax, y=y, fontsize=self.OVERLAY_FONTSIZE, tile_fontsize=self.OVERLAY_FONTSIZE,
+                    alpha=self.OVERLAY_ALPHA))
 
     def restamp_telescope_colors(self) -> None:
         super().restamp_telescope_colors()
@@ -1535,6 +1538,7 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
         self._latest[tel] = (arcsec, time.monotonic())
         self._refresh_smoothed(tel)
         self._rescale()
+        self._refresh_overlay()
 
     def _rescale(self) -> None:
         """Top of the scale: ``y_max``, higher when a frame of this night is above it, up to ``Y_MAX_LIMIT``.
@@ -1590,50 +1594,23 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
             out_y.extend(sy_smooth.tolist())
         line.set_data(out_x, out_y)
 
-    def _eligible(self) -> List[str]:
-        """Telescopes within the freshness window, in canonical order.
-
-        Eligibility is "arrival no more than OVERLAY_FRESH_WINDOW_SEC
-        behind the newest arrival across all telescopes" — relative,
-        not absolute, so the rotation keeps working when nobody has
-        published in hours."""
-        if not self._latest:
-            return []
-        newest = max(ts for _, ts in self._latest.values())
-        cutoff = newest - self.OVERLAY_FRESH_WINDOW_SEC
-        return [t for t in self.telescopes
-                if t in self._latest and self._latest[t][1] >= cutoff]
-
     def _refresh_overlay(self) -> None:
-        if self._overlay is None:
-            return
-        eligible = self._eligible()
-        if not eligible:
-            self._overlay.set_text('')
-            return
-        if self._rr_idx >= len(eligible):
-            self._rr_idx = 0
-        tel = eligible[self._rr_idx]
-        value, _ts = self._latest[tel]
-        self._overlay.set_text(f'{value:.2f} "')
-        tel_color = ck.telescope_color(self.main_window, tel)
-        # 30% blend toward neutral grey so the colour reads identifiably
-        # but doesn't clash with the dark theme on saturated values.
-        self._overlay.set_color(ck.blend_colors(tel_color, ck.FG_TEXT, 0.30))
-
-    def _do_rotate(self) -> None:
-        if self.ax is None:
-            return
-        eligible = self._eligible()
-        if eligible:
-            self._rr_idx = (self._rr_idx + 1) % len(eligible)
-        self._refresh_overlay()
-        try:
-            self.ax.figure.canvas.draw_idle()
-        except Exception:
-            pass
-        QtCore.QTimer.singleShot(int(self.OVERLAY_ROTATE_SEC * 1000),
-                                 self._do_rotate)
+        newest = max((ts for _, ts in self._latest.values()), default=0.0)
+        for tel in self.OVERLAY_ORDER:
+            overlay = getattr(self, f'_overlay_{tel}', None)
+            if overlay is None:
+                continue
+            if tel not in self._latest:
+                overlay.set_text('')
+                continue
+            value, ts = self._latest[tel]
+            overlay.set_text(f'{value:.2f} "')
+            # 30% blend toward neutral grey so the colour reads identifiably
+            # but doesn't clash with the dark theme on saturated values.
+            overlay.set_color(ck.blend_colors(ck.telescope_color(self.main_window, tel), ck.FG_TEXT, 0.30))
+            alpha = self.OVERLAY_ALPHA if self.tile_ax is None else 1.0
+            stale = newest - ts > self.OVERLAY_FRESH_WINDOW_SEC
+            overlay.set_alpha(alpha * self.OVERLAY_STALE_DIM if stale else alpha)
 
     def on_session_reset(self) -> None:
         super().on_session_reset()
@@ -1641,9 +1618,7 @@ class _FwhmPanel(_PerTelescopeScatterPanel):
             line.set_data([], [])
         self._rescale()
         self._latest.clear()
-        self._rr_idx = 0
-        if self._overlay is not None:
-            self._overlay.set_text('')
+        self._refresh_overlay()
 
 
 class _QualityPanel(_PerTelescopeScatterPanel):
